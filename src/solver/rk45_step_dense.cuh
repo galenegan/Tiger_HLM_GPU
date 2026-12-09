@@ -119,8 +119,9 @@ __device__ void rk45_step(
     // error_norm = max_i |y_err_i / tol_i|, where
     // y_err_i = h * Σ (b[j] - b_alt[j]) * k[j][i]
     // tol_i = atol + rtol * max(|y[i]|, |y_out[i]|)
+    // Only states 0..Model::N_STEP_CONTROL-1 take part (see the model header)
     double max_ratio = 0.0;
-    for (int i = 0; i < N_EQ; ++i) {
+    for (int i = 0; i < Model::N_STEP_CONTROL; ++i) {
         // (a) assemble the 5th–4th order local error for component i
         double y_err_i = 0.0;
         for (int s = 0; s < 7; ++s) {

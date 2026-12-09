@@ -13,6 +13,9 @@
 //   n_mann,slope,L,A_h,alpha3,alpha4,
 //   melt_f,temp_thr
 //
+// Optional sediment columns (blank or absent cells take the default):
+//   sed_kf (0), sed_kd (0), sed_beta (1.5), sed_b (2.0)
+//
 // where `stream` and `next_stream` are integer IDs, and the rest are doubles.
 // ─────────────────────────────────────────────────────────────────────────────
 struct SpatialParams {
@@ -35,6 +38,13 @@ struct SpatialParams {
     double alpha4;
     double melt_f;
     double temp_thr;
+    // Hillslope sediment yield (models/hillslope_erosion.hpp). Optional CSV columns; the
+    // defaults (sed_kf = sed_kd = 0) give zero yield. This struct is sent between ranks and
+    // to the device as raw bytes, so new members go at the end.
+    double sed_kf;    // overland-flow coefficient [kg m-2 h-1 Pa^-sed_beta]
+    double sed_kd;    // splash detachability [g J-1]
+    double sed_beta;  // shear-stress exponent [-]
+    double sed_b;     // splash depth-attenuation exponent [mm-1]
 };
 
 

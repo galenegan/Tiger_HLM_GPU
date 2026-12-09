@@ -45,6 +45,7 @@ namespace fs = std::filesystem;
 #include "I_O/forcing_loader.hpp"  // Loads external forcing data from NetCDF and maps it
 #include "I_O/forcing_data.h"      // Provides forcing data structure
 #include "I_O/output_series.hpp"   // Serial output to NetCDF format
+#include "I_O/sediment_rates.hpp"  // Sediment yield rates from the dense cumulative state
 
 // MPI & Timing Utilities
 #include <mpi.h>                   
@@ -406,16 +407,18 @@ std::vector<SpatialParams> receiveSpatialParams() {
 std::vector<Stream<Runoff5>> buildStreams(const std::vector<SpatialParams>& params,
                                           const ModelConfig& config) {
     std::array<double, Runoff5::N_EQ> y0_common;
+    y0_common.fill(0.0);
 
     if (config.initial_mode == "from_file") {
         // placeholder; will be overwritten by load_initial_from_final_nc_serial()
-        y0_common = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     } else {
         // constant mode: prefer YAML values if present, else fallback to old default
-        std::array<double, Runoff5::N_EQ> fallback = {0.01, 0.1, 0.0, 0.1, 0.01, 1, 1, 0, 0};
-        
+        std::array<double, Runoff5::N_EQ> fallback = {0.01, 0.1, 0.0, 0.1, 0.01, 1, 1, 0, 0, 0};
+
         if (!config.initial_values.empty()) {
-            for (int i = 0; i < Runoff5::N_EQ; ++i)
+            // The list may omit the last state (sediment yield), which then stays 0
+            const size_t n = std::min(config.initial_values.size(), (size_t)Runoff5::N_EQ);
+            for (size_t i = 0; i < n; ++i)
                 y0_common[i] = config.initial_values[i];
         } else {
             y0_common = fallback;
@@ -1042,6 +1045,7 @@ SolverInputs prepareSolverInputs(int simYear,
         // Zero cumulative states for this chunk
         dst[Runoff5::STATE_SURF_RUNOFF]  = 0.0;
         dst[Runoff5::STATE_TOTAL_RUNOFF] = 0.0;
+        dst[Runoff5::STATE_SED_YIELD]    = 0.0;
     }
 
     // ── Build query times: t0, t0+Δ, t0+2Δ, ..., tf (if on-grid) ──
@@ -1590,6 +1594,7 @@ static const char* runoff5_state_name(int idx) {
         case Runoff5::STATE_TEMP_SOIL:    return "temp_soil";
         case Runoff5::STATE_SURF_RUNOFF:  return "surf_runoff";
         case Runoff5::STATE_TOTAL_RUNOFF: return "total_runoff";
+        case Runoff5::STATE_SED_YIELD:    return "sed_yield";
         default:                          return "unknown_state";
     }
 }
@@ -2008,6 +2013,50 @@ void handleSolverOutputs(const ModelConfig& config,
             /*write_surf*/ write_surf,
             /*write_total*/write_total
         );
+    }
+
+    // ───────── Hillslope sediment yield output (kg m-2 hr-1, per-bin) ─────────
+    if (!config.sediment_output_file.empty()) {
+        SedimentRates sed = compute_sediment_rates(h_dense, ns, nq, N_EQ,
+                                                   Runoff5::STATE_SED_YIELD,
+                                                   input.h_query_times);
+
+        // Mass closure: summed bin increments against the chunk-end cumulative state. They
+        // differ by the float storage of the dense values and by any clamped increments.
+        double max_rel = 0.0, total_final = 0.0;
+        const bool last_query_at_tf = nq > 0 && std::fabs(input.h_query_times[nq - 1] - input.tf) < 1e-9;
+        if (last_query_at_tf && nq > 1) {
+            for (int s = 0; s < ns; ++s) {
+                const double final_s = h_y_final[(size_t)s * N_EQ + Runoff5::STATE_SED_YIELD];
+                double summed = 0.0;
+                for (int t = 0; t < nq - 1; ++t) {
+                    summed += sed.rate[(size_t)s * (nq - 1) + t] *
+                              (input.h_query_times[t + 1] - input.h_query_times[t]) / 60.0;
+                }
+                total_final += final_s;
+                if (final_s > 0.0) max_rel = std::max(max_rel, std::fabs(summed - final_s) / final_s);
+            }
+        }
+        std::cout << "[SEDIMENT] bins=" << std::max(0, nq - 1)
+                  << " max_rate=" << sed.max_rate << " kg m-2 hr-1"
+                  << " chunk_total(sum over systems)=" << total_final << " kg m-2"
+                  << " clamped=" << sed.clamped << " kg m-2"
+                  << " bad_bins=" << sed.n_bad_bins;
+        if (last_query_at_tf) std::cout << " max_rel_closure=" << max_rel;
+        std::cout << "\n";
+
+        const std::string sediment_base = "sediment_" + sDate_chunk + "_" + eDate_chunk + rank_tag + ".nc";
+        std::filesystem::path sediment_path = resolveOutput(config.output_path, config.sediment_output_file,
+                                                            "sediment", sediment_base, rank_tag);
+        std::cout << "[DEBUG] Sediment output: " << sediment_path << std::endl;
+        logWrite(sediment_path.filename().string());
+        write_sediment_yield_netcdf(sediment_path.string(),
+                                    sed.rate.data(),
+                                    input.h_query_times.data(),
+                                    link_ids.data(),
+                                    ns,
+                                    std::max(0, nq - 1),
+                                    time_origin);
     }
 
     std::cout << "[DONE] Rank " << rank << ": Outputs written for "

@@ -78,6 +78,7 @@ struct ModelConfig {
     std::string              final_output_file;
     std::string              runoff_output_file;  
     std::vector<std::string> runoff_vars;         // optional: which runoff vars to write
+    std::string              sediment_output_file; // optional: hillslope sediment yield rates (empty = off)
     bool                     final_per_year;      // write final only once per year if true
     double                   final_interval_minutes; // minutes between final snapshot files (<=0 disables)
     

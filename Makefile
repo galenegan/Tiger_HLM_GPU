@@ -138,6 +138,25 @@ $(BIN): $(OBJ_HOST) $(OBJ_IO) $(OBJ_DEVICE) $(OBJ_UTIL) $(DEVICE_LINK) | $(BIN_D
 	$(Q)$(NVCC) $(NVCCFLAGS) --relocatable-device-code=true $^ -lcudadevrt -o $@
 
 # ─────────────────────────────────────────
+# Host-only checks of the hillslope sediment code (no GPU or nvcc needed).
+# tools/cuda_host_shim stands in for <cuda_runtime.h> (force-included, as nvcc does for .cu).
+HOSTCXX       ?= c++
+NC_CFLAGS     ?= $(shell nc-config --cflags 2>/dev/null)
+NC_LIBS       ?= $(shell nc-config --libs 2>/dev/null)
+CHECK_DIR     := $(OBJ_DIR)/checks
+CHECK_SED_BIN := $(CHECK_DIR)/check_hillslope_sediment
+CHECK_SED_SRC := tools/check_hillslope_sediment.cpp $(IO_DIR)/parameters_loader.cpp \
+                 $(OUT_CPP) $(MODELS_DIR)/ETmethods.cpp $(MODELS_DIR)/soiltemp.cpp
+
+.PHONY: check-sediment
+check-sediment:
+	@mkdir -p $(CHECK_DIR)
+	$(Q)$(HOSTCXX) -std=c++17 -O2 -Itools/cuda_host_shim -include tools/cuda_host_shim/cuda_runtime.h \
+	    $(HOST_INCLUDES) $(NC_CFLAGS) \
+	    $(CHECK_SED_SRC) $(NC_LIBS) -o $(CHECK_SED_BIN)
+	$(Q)$(CHECK_SED_BIN) $(CHECK_DIR)
+
+# ─────────────────────────────────────────
 clean:
 	$(Q)rm -rf $(OBJ_DIR) $(BIN_DIR)
 	@echo "Cleaned build/ and bin/ successfully."

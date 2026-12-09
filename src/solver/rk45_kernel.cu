@@ -331,7 +331,7 @@ __global__ void rk45_then_radau_multi(
             reject_count = 0;
 
             // Slope-jump heuristic: disable at forcing boundaries
-            const double jump = norm_inf_diff(k45[0], k45[1], N_EQ);
+            const double jump = norm_inf_diff(k45[0], k45[1], Runoff5::N_STEP_CONTROL);
             if (!at_forcing_boundary && jump > SLOPE_JUMP_THRESH) {
                 double h_prev = h;
                 h = fmax(0.5 * h, rkDevParams.initialStep * MIN_STEP_FRACTION);

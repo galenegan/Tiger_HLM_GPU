@@ -34,6 +34,7 @@ rk45_kernel
 *.nsys-rep
 *.sqlite
 buid/
+build/
 bin/
 outputs/
 

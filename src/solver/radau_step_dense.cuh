@@ -184,12 +184,12 @@ __device__ void radau_step(
         // Solve Mmat · delta = rhs
         small_matrix_LU_solve(3*N, &Mmat[0][0], rhs);
 
-        // Update Z and test convergence
+        // Update Z and test convergence on states 0..Model::N_STEP_CONTROL-1
         double maxd = 0.0;
         for (int s = 0; s < 3; ++s) {
             for (int i = 0; i < N; ++i) {
                 Z[s][i] += rhs[s*N + i];
-                maxd = fmax(maxd, fabs(rhs[s*N + i]));
+                if (i < Model::N_STEP_CONTROL) maxd = fmax(maxd, fabs(rhs[s*N + i]));
             }
         }
         if (maxd < 1e-8) break;
@@ -204,9 +204,9 @@ __device__ void radau_step(
         y_out[i] = acc;
     }
 
-    // Error estimate with embedded b_alt
+    // Error estimate with embedded b_alt, over states 0..Model::N_STEP_CONTROL-1
     double max_ratio = 0.0;
-    for (int i = 0; i < N; ++i) {
+    for (int i = 0; i < Model::N_STEP_CONTROL; ++i) {
         double err_i = 0.0;
         for (int s = 0; s < 3; ++s) {
             err_i += h * (b[s] - b_alt[s]) * Z[s][i];

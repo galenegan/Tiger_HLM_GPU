@@ -355,9 +355,11 @@ void load_initial_from_final_nc_serial(const std::string& path,
     size_t nsys=0, nvar=0;
     NC_CHECK(nc_inq_dim(ncid, dimids[0], nullptr, &nsys));
     NC_CHECK(nc_inq_dim(ncid, dimids[1], nullptr, &nvar));
-    if (nvar != Runoff5::N_EQ) {
+    // A file without the last state (sediment yield) is accepted; that state starts at 0
+    if (nvar != Runoff5::N_EQ && nvar != Runoff5::N_EQ - 1) {
         std::cerr << "final.nc: variable dimension="<<nvar
-                  << " but Runoff5::N_EQ="<<Runoff5::N_EQ << "\n";
+                  << " but Runoff5::N_EQ="<<Runoff5::N_EQ
+                  << " (or " << Runoff5::N_EQ - 1 << " without the sediment yield state)\n";
         std::exit(1);
     }
 
@@ -399,6 +401,7 @@ void load_initial_from_final_nc_serial(const std::string& path,
             }
             size_t r = it->second;
             for (size_t c=0;c<nvar;++c) st.y0[c] = all[r*nvar + c];
+            for (size_t c=nvar;c<(size_t)Runoff5::N_EQ;++c) st.y0[c] = 0.0;
         }
     } else if (out_t == NC_FLOAT) {
         std::vector<float> all(nsys*nvar);
@@ -411,6 +414,7 @@ void load_initial_from_final_nc_serial(const std::string& path,
             }
             size_t r = it->second;
             for (size_t c=0;c<nvar;++c) st.y0[c] = static_cast<double>(all[r*nvar + c]);
+            for (size_t c=nvar;c<(size_t)Runoff5::N_EQ;++c) st.y0[c] = 0.0;
         }
     } else {
         std::cerr << "final.nc: 'outputs' must be float or double\n";
@@ -558,5 +562,68 @@ void write_runoff_rates_netcdf(const std::string& filename,
     }
 
     // Close file
+    NC_CHECK(nc_close(ncid));
+}
+
+
+void write_sediment_yield_netcdf(const std::string& filename,
+                                 const float*       rate,
+                                 const double*      query_times,
+                                 const uint32_t*    linkid_vals,
+                                 int                num_systems,
+                                 int                num_bins,
+                                 const std::string& time_origin)
+{
+    if (num_systems <= 0 || num_bins <= 0 || rate == nullptr ||
+        query_times == nullptr || linkid_vals == nullptr) {
+        std::cerr << "[SEDIMENT_NC] Skipping write for " << filename
+                  << " (num_systems=" << num_systems << ", num_bins=" << num_bins << ")\n";
+        return;
+    }
+
+    int ncid, sys_dimid, time_dimid, nv_dimid;
+    int sys_varid, time_varid, bnds_varid, sed_varid;
+
+    NC_CHECK(nc_create(filename.c_str(), NC_NETCDF4 | NC_CLOBBER, &ncid));
+    NC_CHECK(nc_def_dim(ncid, "system", num_systems, &sys_dimid));
+    NC_CHECK(nc_def_dim(ncid, "time",   num_bins,    &time_dimid));
+    NC_CHECK(nc_def_dim(ncid, "nv",     2,           &nv_dimid));
+
+    NC_CHECK(nc_def_var(ncid, "system", NC_UINT,   1, &sys_dimid,  &sys_varid));
+    NC_CHECK(nc_def_var(ncid, "time",   NC_DOUBLE, 1, &time_dimid, &time_varid));
+    int bnds_dims[2] = { time_dimid, nv_dimid };
+    NC_CHECK(nc_def_var(ncid, "time_bnds", NC_DOUBLE, 2, bnds_dims, &bnds_varid));
+    int dims2[2] = { sys_dimid, time_dimid };
+    NC_CHECK(nc_def_var(ncid, "sed_yield", NC_FLOAT, 2, dims2, &sed_varid));
+    NC_CHECK(nc_def_var_chunking(ncid, sed_varid, NC_CONTIGUOUS, nullptr));
+
+    auto put_text = [&](int varid, const char* name, const std::string& value) {
+        return nc_put_att_text(ncid, varid, name, value.size(), value.c_str());
+    };
+    const std::string tu = "minutes since " + time_origin;
+    NC_CHECK(put_text(sys_varid,  "long_name", "LinkID"));
+    NC_CHECK(put_text(time_varid, "long_name", "Time"));
+    NC_CHECK(put_text(time_varid, "units",     tu));
+    NC_CHECK(put_text(time_varid, "calendar",  "gregorian"));
+    NC_CHECK(put_text(time_varid, "bounds",    "time_bnds"));
+    NC_CHECK(put_text(bnds_varid, "units",     tu));
+    NC_CHECK(put_text(bnds_varid, "calendar",  "gregorian"));
+    NC_CHECK(put_text(sed_varid,  "long_name", "Hillslope sediment yield rate per unit hillslope area"));
+    NC_CHECK(put_text(sed_varid,  "units",     "kg m-2 hr-1"));
+    NC_CHECK(put_text(sed_varid,  "cell_methods", "time: mean"));
+    NC_CHECK(put_text(sed_varid,  "comment",
+                      "Mean over the interval in time_bnds; the time coordinate is the interval end"));
+
+    NC_CHECK(nc_enddef(ncid));
+
+    std::vector<double> bnds(2 * static_cast<size_t>(num_bins));
+    for (int b = 0; b < num_bins; ++b) {
+        bnds[2 * b]     = query_times[b];
+        bnds[2 * b + 1] = query_times[b + 1];
+    }
+    NC_CHECK(nc_put_var_uint(ncid,   sys_varid,  linkid_vals));
+    NC_CHECK(nc_put_var_double(ncid, time_varid, query_times + 1));
+    NC_CHECK(nc_put_var_double(ncid, bnds_varid, bnds.data()));
+    NC_CHECK(nc_put_var_float(ncid,  sed_varid,  rate));
     NC_CHECK(nc_close(ncid));
 }

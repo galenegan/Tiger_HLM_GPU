@@ -3,6 +3,34 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <cmath>
+
+// Value of an optional column: `fallback` when the column is absent or the cell is blank.
+// A cell that is present must be a finite number in full.
+static double optionalColumn(const std::unordered_map<std::string,int>& idx,
+                             const std::vector<std::string>& fields,
+                             const std::string& name,
+                             double fallback,
+                             long stream,
+                             const std::string& csv_path) {
+    auto it = idx.find(name);
+    if (it == idx.end()) return fallback;
+    const std::string& cell = fields[it->second];
+    if (cell.find_first_not_of(" \t\r") == std::string::npos) return fallback;
+    size_t used = 0;
+    double v = 0.0;
+    try {
+        v = std::stod(cell, &used);
+    } catch (const std::exception&) {
+        used = 0;
+    }
+    if (used == 0 || cell.find_first_not_of(" \t\r", used) != std::string::npos || !std::isfinite(v)) {
+        throw std::runtime_error("stream " + std::to_string(stream) + " in " + csv_path +
+                                 ": column '" + name + "' value '" + cell +
+                                 "' is not a finite number");
+    }
+    return v;
+}
 
 std::vector<SpatialParams> loadSpatialParams(const std::string& csv_path) {
     std::ifstream in(csv_path);
@@ -121,6 +149,19 @@ std::vector<SpatialParams> loadSpatialParams(const std::string& csv_path) {
         p.Hu  = p.Hu / 1000.0;   // convert Hu from mm to m
         p.L   = p.L * 1000;      // length of channel [km] -> [m]
         p.A_h = p.A_h * 1000000; // area of hillslopes in [km²] -> [m²]
+
+        // Optional hillslope sediment parameters
+        p.sed_kf   = optionalColumn(idx, fields, "sed_kf",   0.0, p.stream, csv_path);
+        p.sed_kd   = optionalColumn(idx, fields, "sed_kd",   0.0, p.stream, csv_path);
+        p.sed_beta = optionalColumn(idx, fields, "sed_beta", 1.5, p.stream, csv_path);
+        p.sed_b    = optionalColumn(idx, fields, "sed_b",    2.0, p.stream, csv_path);
+        if (!(p.sed_kf >= 0.0) || !(p.sed_kd >= 0.0) || !(p.sed_beta > 0.0) || !(p.sed_b >= 0.0)) {
+            throw std::runtime_error(
+                "stream " + std::to_string(p.stream) + " in " + csv_path +
+                ": sediment parameters must satisfy sed_kf >= 0, sed_kd >= 0, sed_beta > 0, "
+                "sed_b >= 0 (got " + std::to_string(p.sed_kf) + ", " + std::to_string(p.sed_kd) +
+                ", " + std::to_string(p.sed_beta) + ", " + std::to_string(p.sed_b) + ")");
+        }
 
         out.push_back(p);
     }

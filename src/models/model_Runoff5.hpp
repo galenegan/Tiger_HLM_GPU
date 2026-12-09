@@ -15,6 +15,7 @@ __host__ __device__ inline bool finite_val(double x) {
 
 #include "ETmethods.hpp"          // for ETMethods::HamonPET, ETMethods::ETactual
 #include "soiltemp.hpp"           // for SoilTemp::soiltemp
+#include "hillslope_erosion.hpp"  // for HillslopeErosion::flow_detachment, splash_detachment
 #include "../I_O/parameters_loader.hpp"  // for SpatialParams
 #include "../I_O/forcing_data.h"    // for d_forc_data, nForc
 
@@ -30,8 +31,14 @@ struct Runoff5
     using SP_TYPE = SpatialParams;    // alias for the spatial‐params struct
     static constexpr unsigned short UID = 5;
     //static constexpr int N_EQ = 7;    // number of equations in the ODE system
-    static constexpr int N_EQ = 9;    // added surface runoff & total runoff
-  
+    static constexpr int N_EQ = 10;   // 7 water/temperature states, 2 cumulative runoff, 1 cumulative sediment yield
+
+    // States 0..N_STEP_CONTROL-1 set the adaptive step size (error norms, slope-jump test,
+    // Newton convergence). The cumulative sediment yield is excluded: no other state depends
+    // on it, so excluding it keeps the water solution independent of the sediment parameters
+    // and the sediment output exactly proportional to sed_kf and sed_kd.
+    static constexpr int N_STEP_CONTROL = 9;
+
     // RK45‐tolerance parameters (populated at runtime via model_registry)
     struct Parameters
     {
@@ -54,6 +61,9 @@ struct Runoff5
      * y[4] = h_aquifer 0.01
      * y[5] = T_air_prev 1
      * y[6] = T_soil_prev 1
+     * y[7] = cumulative surface runoff [m], zeroed each chunk
+     * y[8] = cumulative total runoff [m], zeroed each chunk
+     * y[9] = cumulative hillslope sediment yield [kg m-2], zeroed each chunk
      *
      * Now pulls per‐stream parameters from sp_ptr[sys].
      */
@@ -69,8 +79,11 @@ struct Runoff5
         STATE_TEMP_SOIL   = 6,
         STATE_SURF_RUNOFF = 7, // surface runoff
         // STATE_SUBSURF_RUNOFF = 8 // subsurface runoff
-        STATE_TOTAL_RUNOFF = 8 // total runoff
+        STATE_TOTAL_RUNOFF = 8, // total runoff
+        STATE_SED_YIELD    = 9  // cumulative hillslope sediment yield [kg m-2]
     };
+    static_assert(STATE_SED_YIELD == N_EQ - 1 && N_STEP_CONTROL == STATE_SED_YIELD,
+                  "the sediment yield must be the last state and the only one outside step control");
 
     // models/model_Runoff5.hpp  (inside struct Runoff5)
     __host__ __device__ static inline void project_nonnegative(double* y) {
@@ -261,9 +274,18 @@ struct Runoff5
         dydt[STATE_SURF_RUNOFF]  = (c1 > 0.0 ? out2 : 0.0);               // [m/min]
         dydt[STATE_TOTAL_RUNOFF] = (c1 > 0.0 ? (out2 + out3 + out4): 0.0);  // [m/min]
 
-
-
-
+        // ── 13) hillslope sediment yield as a CUMULATIVE mass per area [kg m-2] ──
+        // Sediment leaves the hillslope only with overland flow, none under a snowpack, and
+        // splash only from rain (not snowfall).
+        double sed_rate = 0.0;
+        if ((P.sed_kf > 0.0 || P.sed_kd > 0.0) && out2 > 0.0 && h_snow <= 0.0) {
+            sed_rate = HillslopeErosion::flow_detachment(h_surf, slope_safe, P.sed_kf, P.sed_beta);
+            if (temperature >= temp_thr) {
+                const double rain_mmhr = (nForc > 0 && finite_val(F[0])) ? (double)F[0] : 0.0;
+                sed_rate += HillslopeErosion::splash_detachment(rain_mmhr, h_surf, P.sed_kd, P.sed_b);
+            }
+        }
+        dydt[STATE_SED_YIELD] = sed_rate;  // [kg m-2 min-1]
     }
 
 

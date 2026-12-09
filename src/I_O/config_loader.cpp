@@ -375,12 +375,16 @@ ModelConfig ConfigLoader::loadConfig(const std::string& filename) {
     config.initial_values = parser.getDoubleArray("initial.values");
 
     // Validate size if provided
-    // state size = 9 for now, change if using a different model
-    constexpr int STATE_SIZE = 9;
-    if (!config.initial_values.empty() && 
-        static_cast<int>(config.initial_values.size()) != STATE_SIZE) {
+    // state size = 10 for Runoff5, change if using a different model. A list without the
+    // last state (cumulative sediment yield, zeroed each chunk) is also accepted.
+    constexpr int STATE_SIZE = 10;
+    if (!config.initial_values.empty() &&
+        static_cast<int>(config.initial_values.size()) != STATE_SIZE &&
+        static_cast<int>(config.initial_values.size()) != STATE_SIZE - 1) {
         throw std::runtime_error(
-            "Initial values must have exactly " + std::to_string(STATE_SIZE) + " entries");
+            "Initial values must have " + std::to_string(STATE_SIZE) + " entries (or " +
+            std::to_string(STATE_SIZE - 1) + ", without the sediment yield state), got " +
+            std::to_string(config.initial_values.size()));
     }
 
     
@@ -541,6 +545,8 @@ ModelConfig ConfigLoader::loadConfig(const std::string& filename) {
     config.output_file = parser.getString("output.output_file");
     config.final_output_file = parser.getString("output.final_output_file");
     config.runoff_output_file = parser.getString("output.runoff_output_file");
+    // Optional: hillslope sediment yield rates (kg m-2 hr-1); empty or absent disables
+    config.sediment_output_file = parser.getString("output.sediment_output_file");
     config.final_per_year = parser.getBool("output.final_per_year", false);
 
     // ─────────────────────────────────────────────────────────────

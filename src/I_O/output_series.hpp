@@ -144,3 +144,25 @@ void write_runoff_rates_netcdf(const std::string& filename,
                                const std::string& time_origin,
                                bool write_surf = true,
                                bool write_total = true);
+
+/**
+ * @brief Write per-chunk hillslope sediment yield rates (kg m-2 hr-1) as a contiguous 2D
+ *        (system, time) file.
+ *
+ * Variables:
+ *   - system[system]      : LinkID (uint32)
+ *   - time[time]          : end of each averaging interval, minutes since time_origin
+ *   - time_bnds[time, nv] : start and end of each interval
+ *   - sed_yield[system, time] : mean rate over the interval, per unit hillslope area
+ *
+ * @param rate       [num_systems * num_bins], linear index = system * num_bins + bin
+ * @param query_times [num_bins + 1] interval edges, minutes since time_origin; bin b spans
+ *                   query_times[b] to query_times[b + 1]
+ */
+void write_sediment_yield_netcdf(const std::string& filename,
+                                 const float*       rate,
+                                 const double*      query_times,
+                                 const uint32_t*    linkid_vals,
+                                 int                num_systems,
+                                 int                num_bins,
+                                 const std::string& time_origin);
